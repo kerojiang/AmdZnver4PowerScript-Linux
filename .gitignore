@@ -13,3 +13,6 @@ __pycache__/
 # 本地临时转储（EC dump、压测记录）
 /tmp/*.hex
 *.dump
+
+# 本地工作记忆（WorkBuddy）
+.workbuddy/
