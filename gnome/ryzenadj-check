@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""ryzenadj 与当前内核的兼容性预检；以 root 运行才有确定结论。"""
+import argparse
+import gzip
+import os
+import platform
+import re
+import shutil
+import stat
+import subprocess
+import sys
+
+SMU_VERSION = "/sys/kernel/ryzen_smu_drv/drv_version"
+PCI_CONFIG = "/sys/bus/pci/devices/0000:00:00.0/config"
+EC_IO = "/sys/kernel/debug/ec/ec0/io"
+EFIVAR = "/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+
+results = []
+
+
+def report(status, title, *evidence):
+    results.append((status, title))
+    print(f"[{status:4}] {title}")
+    for item in evidence:
+        for part in str(item).splitlines():
+            print(f"         {part}")
+
+
+def kernel_config(release):
+    for path in ("/proc/config.gz",
+                 f"/lib/modules/{release}/build/.config",
+                 f"/usr/src/linux-{release}/.config"):
+        if not os.path.exists(path):
+            continue
+        try:
+            opener = gzip.open if path.endswith(".gz") else open
+            with opener(path, "rt", errors="replace") as fh:
+                text = fh.read()
+            return path, text
+        except Exception as exc:
+            report("WARN", "读取内核配置失败", f"{path}: {exc}")
+    return None, ""
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--ryzenadj", default="/usr/local/lib/wooking/ryzenadj")
+    args = parser.parse_args()
+    release = platform.release()
+
+    report("INFO" if os.geteuid() == 0 else "WARN", "运行权限",
+           f"uid={os.geteuid()}  （ryzenadj 官方要求 root）")
+
+    report("INFO", "内核版本", release)
+
+    cfg_path, cfg_text = kernel_config(release)
+    if cfg_path:
+        raw = [line for line in cfg_text.splitlines()
+               if re.search(r"CONFIG_(DEVMEM|STRICT_DEVMEM)\b", line)]
+        report("PASS" if "CONFIG_DEVMEM=y" in raw else "FAIL",
+               "内核 /dev/mem 支持", f"来源: {cfg_path}", raw)
+    else:
+        report("FAIL", "内核配置不可读", "未找到 /proc/config.gz 或模块 build/.config")
+
+    with open("/proc/cmdline") as fh:
+        cmdline = fh.read().strip()
+    relaxed = "iomem=relaxed" in cmdline.split()
+    strict = "CONFIG_STRICT_DEVMEM=y" in (cfg_text or "")
+    if relaxed:
+        report("PASS", "iomem=relaxed 启动参数", "cmdline 包含 iomem=relaxed")
+    else:
+        report("WARN" if strict else "INFO", "iomem=relaxed 启动参数",
+               f"cmdline 未包含：{cmdline}")
+
+    try:
+        st = os.stat("/dev/mem")
+        ok = stat.S_ISCHR(st.st_mode) and os.major(st.st_rdev) == 1 and os.minor(st.st_rdev) == 1
+        report("PASS" if ok else "FAIL", "/dev/mem 设备节点",
+               f"mode={oct(st.st_mode)} major={os.major(st.st_rdev)} minor={os.minor(st.st_rdev)}")
+    except Exception as exc:
+        report("FAIL", "/dev/mem 设备节点", str(exc))
+
+    if os.path.exists(SMU_VERSION):
+        with open(SMU_VERSION) as fh:
+            version = fh.read().strip()
+        nums = tuple(int(n) for n in re.findall(r"\d+", version))
+        ok = nums >= (0, 1, 7)
+        report("PASS" if ok else "FAIL", "ryzen_smu 内核模块",
+               f"{SMU_VERSION} = {version} （上游要求 >= 0.1.7）")
+    else:
+        report("WARN", "ryzen_smu 内核模块",
+               f"{SMU_VERSION} 不存在，ryzenadj 将回退到 /dev/mem 后端")
+
+    if shutil.which("bootctl"):
+        out = subprocess.run(["bootctl", "status"], capture_output=True,
+                             text=True, timeout=10).stdout
+        line = next((ln.strip() for ln in out.splitlines() if "Secure Boot:" in ln),
+                    "bootctl 输出未找到 Secure Boot 行")
+        report("INFO", "Secure Boot 状态", line)
+    if os.path.exists(EFIVAR):
+        with open(EFIVAR, "rb") as fh:
+            report("INFO", "Secure Boot EFI 变量", f"raw={fh.read().hex()}")
+
+    try:
+        fd = os.open(PCI_CONFIG, os.O_RDWR)
+        os.close(fd)
+        report("PASS", "PCI 配置空间可写", f"{PCI_CONFIG} O_RDWR 成功")
+    except Exception as exc:
+        report("FAIL" if os.geteuid() == 0 else "WARN", "PCI 配置空间可写",
+               f"{PCI_CONFIG} O_RDWR 失败: {exc}")
+
+    ryzenadj_path = args.ryzenadj
+    if not os.path.exists(ryzenadj_path):
+        local = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "ryzenadj")
+        if os.path.exists(local):
+            ryzenadj_path = local
+            report("INFO", "使用仓库内 ryzenadj 二进制", local)
+
+    smu_ok = False
+    pm_ok = False
+    try:
+        proc = subprocess.run([ryzenadj_path, "--info"], capture_output=True,
+                              text=True, timeout=20)
+        text = (proc.stdout + "\n" + proc.stderr).strip()
+        # init_ryzenadj() 成功才打印 CPU Family；写限值走 SMU 服务请求，不依赖 PM table
+        smu_ok = "CPU Family:" in text and "Unable to init ryzenadj" not in text
+        pm_ok = proc.returncode == 0 and "PPT VALUE FAST" in text
+        report("PASS" if smu_ok else "FAIL",
+               "确定性检查：SMU 写入后端",
+               f"rc={proc.returncode}", "\n".join(text.splitlines()[:30]))
+        if pm_ok:
+            report("PASS", "PM table 实时监控", "ryzenadj --info 返回 0 且含 PPT VALUE FAST")
+        else:
+            reason = next((ln.strip() for ln in text.splitlines()
+                           if "Unable to get memory access" in ln
+                           or "Unable to init power metric table" in ln),
+                          "输出无 PPT VALUE FAST")
+            report("WARN", "PM table 实时监控",
+                   reason,
+                   "写功耗限值不依赖 PM table；实测改用 RAPL energy_uj")
+    except Exception as exc:
+        report("FAIL", "确定性检查：SMU 写入后端", str(exc))
+
+    try:
+        fd = os.open(EC_IO, os.O_RDWR)
+        os.close(fd)
+        report("PASS", "EC TDPF 可写", f"{EC_IO} O_RDWR 成功")
+    except Exception as exc:
+        param = "/sys/module/ec_sys/parameters/write_support"
+        hint = ""
+        if os.path.exists(param):
+            with open(param) as fh:
+                hint = f"write_support={fh.read().strip()}"
+        report("WARN", "EC TDPF 可写", f"{EC_IO} O_RDWR 失败: {exc}; {hint}")
+
+    print()
+    print("=== 结论 ===")
+    print(f"ryzenadj 写功耗限值在当前内核可用: {'是' if smu_ok else '否'}")
+    print(f"PM table 实时监控: {'可用' if pm_ok else '不可用（实测改用 RAPL energy_uj）'}")
+    if not smu_ok:
+        print("处理方向：检查 PCI 配置空间权限与 root 身份；上游 README 说明")
+        print("          ryzenadj 需要 root 和 libpci/ryzen_smu 后端。")
+    if not pm_ok:
+        print("PM table 修复方向：上游 issue #259 报告 Arch/Phoenix 平台加入")
+        print("  iomem=relaxed 启动参数后可读取 PM table；本机尚未重启验证。")
+    print("写入限值成功 != 实测功耗变化；实测请运行: sudo /usr/local/bin/wooking-verify run")
+    return 0 if smu_ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

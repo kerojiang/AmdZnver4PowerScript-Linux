@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=WOOKING Power Sync
+Comment=Sync EC TDPF and ryzenadj PPT with GNOME power profile
+Exec=/usr/local/bin/wooking-power-listener
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

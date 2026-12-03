@@ -1,0 +1,15 @@
+# 运行时产物
+*.state
+*.log
+
+# 编辑器 / 系统
+*~
+.DS_Store
+.idea/
+.vscode/
+__pycache__/
+*.pyc
+
+# 本地临时转储（EC dump、压测记录）
+/tmp/*.hex
+*.dump

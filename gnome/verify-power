@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+"""区分"写入功耗限值"与"实测功耗变化"的验证工具。
+
+实测源优先级：
+1. RAPL energy_uj（/sys/class/powercap/intel-rapl:0，本机 root 可读）
+2. SMU PM table 的 VALUE 字段（ryzenadj --info；需 /dev/mem 映射成功）
+
+依据：上游 main.c 的 show_info_table() 先 refresh_table() 再打印
+"PPT LIMIT FAST"(写入) 与 "PPT VALUE FAST"(SMU 实测)。
+"""
+import argparse
+import multiprocessing as mp
+import os
+import re
+import subprocess
+import sys
+import time
+
+RYZENADJ = os.environ.get("RYZENADJ_PATH", "/usr/local/lib/wooking/ryzenadj")
+WOO = "/usr/local/bin/wooking-power"
+PPD = "/usr/bin/powerprofilesctl"
+RAPL = "/sys/class/powercap/intel-rapl:0/energy_uj"
+RAPL_MAX = "/sys/class/powercap/intel-rapl:0/max_energy_range_uj"
+RAPL_NAME = "/sys/class/powercap/intel-rapl:0/name"
+PAIRS = (("STAPM LIMIT", "STAPM VALUE"),
+         ("PPT LIMIT FAST", "PPT VALUE FAST"),
+         ("PPT LIMIT SLOW", "PPT VALUE SLOW"),
+         ("PPT LIMIT APU", "PPT VALUE APU"))
+
+
+def parse_info(text):
+    result = {}
+    for line in text.splitlines():
+        match = re.match(r"^\|\s*([^|]+?)\s*\|\s*([-+]?[0-9]*\.?[0-9]+)\s*\|", line)
+        if match:
+            result[match.group(1).strip()] = float(match.group(2))
+    return result
+
+
+def pm_sample():
+    """返回 (指标字典, 原因)。PM table 不可用时不抛异常。"""
+    try:
+        proc = subprocess.run([RYZENADJ, "--info"], capture_output=True,
+                              text=True, timeout=20)
+        text = (proc.stdout + "\n" + proc.stderr).strip()
+        if "Unable to get memory access" in text:
+            return None, "PM table 内存映射失败（/dev/mem 受限），rc=%d" % proc.returncode
+        info = parse_info(text)
+        if "PPT VALUE FAST" not in info:
+            return None, "输出无 PPT VALUE FAST 字段，rc=%d" % proc.returncode
+        return info, "OK"
+    except Exception as exc:
+        return None, str(exc)
+
+
+def key(name):
+    return re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_")
+
+
+def rapl_available():
+    return all(os.path.exists(p) for p in (RAPL, RAPL_MAX))
+
+
+def read_rapl():
+    with open(RAPL) as fh:
+        return int(fh.read().strip())
+
+
+def rapl_power(seconds):
+    """返回 RAPL 平均功率(W)，处理计数器绕回。"""
+    if not rapl_available():
+        return None, "RAPL 文件不存在"
+    try:
+        limit = int(open(RAPL_MAX).read().strip())
+        prev = read_rapl()
+        total = 0
+        start = time.time()
+        while time.time() - start < seconds:
+            time.sleep(0.5)
+            cur = read_rapl()
+            total += (cur - prev) if cur >= prev else ((limit - prev) + cur)
+            prev = cur
+        elapsed = time.time() - start
+        return total / 1_000_000 / elapsed, "OK"
+    except Exception as exc:
+        return None, str(exc)
+
+
+def cmd_sample(fmt):
+    if os.geteuid() != 0:
+        print("请以 root 运行: sudo /usr/local/bin/wooking-verify sample",
+              file=sys.stderr)
+        return 2
+    info, pm_reason = pm_sample()
+    zone = open(RAPL_NAME).read().strip() if os.path.exists(RAPL_NAME) else "N/A"
+    watts, rapl_reason = rapl_power(2.0)
+    if fmt == "kv":
+        print("PM_TABLE=%d" % (1 if info else 0))
+        print("PM_REASON=%s" % pm_reason.replace(" ", "_"))
+        print("RAPL_ZONE=%s" % zone)
+        print("RAPL_PACKAGE_W=%s" % ("N/A" if watts is None else "%.3f" % watts))
+        if info:
+            for name, value in info.items():
+                print("%s=%s" % (key(name), value))
+        return 0
+    print("=== 写入限值 vs 实测功率 ===")
+    if info:
+        for limit, measured in PAIRS:
+            lv, mv = info.get(limit), info.get(measured)
+            print(f"{limit:16} = {lv if lv is not None else 'N/A':>8} W   <- 写入限值")
+            print(f"{measured:16} = {mv if mv is not None else 'N/A':>8} W   <- SMU 实测")
+    else:
+        print(f"SMU PM table 不可用: {pm_reason}")
+    print(f"RAPL({zone}) 实测功率 = "
+          f"{'N/A' if watts is None else '%.3f W' % watts}   <- 独立硬件计数"
+          f"{'' if watts is not None else ' (' + rapl_reason + ')'}")
+    return 0
+
+
+def burn(stop_event):
+    value = 1.0
+    while not stop_event.is_set():
+        value = (value * 1.00000001) % 1000.0
+
+
+def start_load():
+    ctx = mp.get_context("fork")
+    stop = ctx.Event()
+    procs = [ctx.Process(target=burn, args=(stop,))
+             for _ in range(os.cpu_count() or 4)]
+    for proc in procs:
+        proc.start()
+    return stop, procs
+
+
+def stop_load(handle):
+    stop, procs = handle
+    stop.set()
+    for proc in procs:
+        proc.join(timeout=2)
+        if proc.is_alive():
+            proc.terminate()
+            proc.join(timeout=2)
+
+
+def apply_watts(watts):
+    proc = subprocess.run([WOO, "apply", str(watts)], capture_output=True,
+                          text=True, timeout=30)
+    if proc.returncode != 0:
+        raise RuntimeError(f"wooking-power apply {watts} 失败: "
+                           f"{(proc.stderr or proc.stdout).strip()[:300]}")
+
+
+def cmd_run(args):
+    if os.geteuid() != 0:
+        print("请以 root 运行: sudo /usr/local/bin/wooking-verify run",
+              file=sys.stderr)
+        return 2
+
+    try:
+        original_ppd = subprocess.check_output([PPD, "get"], text=True).strip()
+    except Exception:
+        original_ppd = None
+
+    results = {}
+    try:
+        for watts in (35, 55):
+            apply_watts(watts)
+            time.sleep(args.settle_seconds)
+            handle = start_load()
+            try:
+                rapl_w, reason = rapl_power(args.load_seconds)
+            finally:
+                stop_load(handle)
+            info, pm_reason = pm_sample()
+            results[watts] = {
+                "rapl": rapl_w,
+                "rapl_reason": reason,
+                "pm_fast": info.get("PPT VALUE FAST") if info else None,
+                "pm_limit": info.get("PPT LIMIT FAST") if info else None,
+                "pm_reason": pm_reason,
+            }
+            print(f"[{watts}W 档] 写入限值调用: {WOO} apply {watts}")
+            print(f"[{watts}W 档] RAPL 实测功率 = "
+                  f"{'N/A' if rapl_w is None else '%.3f W' % rapl_w}")
+            print(f"[{watts}W 档] SMU VALUE FAST = "
+                  f"{results[watts]['pm_fast'] if info else 'N/A'} ({pm_reason})")
+    finally:
+        if original_ppd:
+            try:
+                subprocess.run([WOO, "apply", original_ppd], capture_output=True,
+                               text=True, timeout=30)
+                print(f"已恢复原电源模式: {original_ppd}")
+            except Exception as exc:
+                print(f"恢复电源模式失败: {exc}", file=sys.stderr)
+
+    low, high = results[35]["rapl"], results[55]["rapl"]
+    if low is None or high is None:
+        print("未找到对应依据，无法确认实测功耗变化（RAPL 不可用）")
+        return 1
+    delta = high - low
+    print()
+    print("=== 结论 ===")
+    print(f"35W 档 RAPL 实测={low:.3f} W，55W 档 RAPL 实测={high:.3f} W，"
+          f"差值={delta:+.3f} W（阈值 {args.threshold} W）")
+    if delta >= args.threshold:
+        print("实测确认：功耗确实随档位变化（依据 RAPL energy_uj 硬件计数）")
+        return 0
+    if delta <= -args.threshold:
+        print("实测确认方向异常：55W 档实测低于 35W 档")
+        return 1
+    print("未找到对应依据，无法确认实测功耗变化；负载不足时 RAPL 不会拉开差距")
+    return 1
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("sample", help="并列打印写入限值与实测功率")
+    sub.add_parser("sample-kv", help="机器可读输出，供 GNOME 扩展记录")
+    run = sub.add_parser("run", help="加负载对比 35W/55W 的实测功耗")
+    run.add_argument("--load-seconds", type=int, default=8)
+    run.add_argument("--settle-seconds", type=int, default=4)
+    run.add_argument("--threshold", type=float, default=2.0)
+    args = parser.parse_args()
+    if args.command == "sample-kv":
+        return cmd_sample("kv")
+    if args.command == "sample":
+        return cmd_sample("human")
+    return cmd_run(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

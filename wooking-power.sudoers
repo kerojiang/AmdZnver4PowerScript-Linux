@@ -1,0 +1,1 @@
+jie ALL=(root) NOPASSWD: /usr/local/bin/wooking-power apply performance, /usr/local/bin/wooking-power apply balanced, /usr/local/bin/wooking-power apply power-saver, /usr/local/bin/wooking-power sync, /usr/local/bin/wooking-power restore

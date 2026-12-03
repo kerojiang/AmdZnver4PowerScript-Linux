@@ -1,0 +1,1 @@
+jie ALL=(root) NOPASSWD: /usr/local/bin/wooking-verify sample-kv

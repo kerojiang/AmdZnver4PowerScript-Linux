@@ -1,0 +1,45 @@
+# 许可证
+
+## 本项目脚本
+
+本仓库中由项目作者编写的脚本与配置（`wooking-power`、`install.sh`、`gnome/`、`kde/`、`max-power-probe.sh`、`test-65w-stability.sh`、`full-power-test.sh`、各 `.conf` 与 `.sudoers` 文件、`docs/` 文档）采用 MIT 许可证：
+
+```
+MIT License
+
+Copyright (c) 2026 kerojiang
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## 第三方组件：ryzenadj
+
+仓库根目录的 `ryzenadj` 二进制**不是**本项目的产物，它来自：
+
+- 上游项目：[FlyGoat/RyzenAdj](https://github.com/FlyGoat/RyzenAdj)
+- 许可证：**GNU Lesser General Public License v3.0 (LGPL-3.0)**
+- 许可证全文：https://github.com/FlyGoat/RyzenAdj/blob/master/LICENSE
+
+该二进制为预编译产物，本仓库未修改其源码。LGPL-3.0 要求分发的二进制附带许可证声明并提供获取源码的途径——本文件与 README 的「许可证与致谢」章节即为该声明，源码可从上述上游地址获取。
+
+如需自行编译（例如换用不同内核或添加补丁），请按上游仓库的构建说明操作，或在发行版中用 AUR 包 `ryzenadj-git` 安装。
+
+## 商标声明
+
+AMD、Ryzen、Radeon 是 Advanced Micro Devices, Inc. 的商标。本项目与 AMD 无关联，未获其认可或支持。WOOKING 是其各自所有者的品牌，本项目仅描述在该型号硬件上的实践。

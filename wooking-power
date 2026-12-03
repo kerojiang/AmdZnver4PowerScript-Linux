@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""WOOKING X16 power manager - no AUR packages required.
+Uses extracted ryzenadj binary (direct /dev/mem SMU access, no DKMS module).
+
+Levels: 35W/power-saver, 45W/balanced, 55W/performance
+EC TDPF: 0x23=35W, 0x2D=45W, 0x37=55W
+
+No polling daemon. Power changes are driven by Noctalia hooks:
+  - power_profile_changed -> apply <profile>
+  - started -> sync (align EC/PPT with the active UPower profile)
+"""
+import os
+import sys
+import time
+import subprocess
+from pathlib import Path
+
+RYZENADJ = "/usr/local/lib/wooking/ryzenadj"
+EC_IO = "/sys/kernel/debug/ec/ec0/io"
+PPD = "/usr/bin/powerprofilesctl"
+LOG = "/var/log/wooking-power.log"
+STATE = "/run/wooking-power.state"
+
+# TDPF -> (watts, ppd)
+LEVELS = {
+    0x23: (35000, "power-saver"),
+    0x2D: (45000, "balanced"),
+    0x37: (55000, "performance"),
+}
+LEVEL_BY_PPD = {v[1]: (k, v[0]) for k, v in LEVELS.items()}
+
+
+def log(msg):
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+    with open(LOG, "a") as f:
+        f.write(line + "\n")
+
+
+def ec_read_tdpf():
+    try:
+        with open(EC_IO, "rb") as f:
+            f.seek(0x0A)
+            return f.read(1)[0]
+    except Exception:
+        return None
+
+
+def ec_write_tdpf(val):
+    try:
+        with open(EC_IO, "r+b") as f:
+            f.seek(0x0A)
+            f.write(bytes([val]))
+        return True
+    except Exception as e:
+        log(f"EC write failed: {e}")
+        return False
+
+
+def read_ppd():
+    try:
+        return subprocess.check_output([PPD, "get"], text=True).strip()
+    except Exception:
+        return None
+
+
+def set_ppd(mode):
+    # Do not re-write an unchanged profile: powerprofilesctl emits another
+    # power_profile_changed event, which would re-enter the Noctalia hook.
+    if read_ppd() == mode:
+        return True
+    try:
+        subprocess.run([PPD, "set", mode], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return True
+    except Exception:
+        return False
+
+
+def set_ppt(mw):
+    """Write all four PPT limits + temp wall 95C."""
+    cmd = [RYZENADJ,
+           f"--stapm-limit={mw}", f"--fast-limit={mw}",
+           f"--slow-limit={mw}", f"--apu-slow-limit={mw}",
+           "--tctl-temp=95"]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        if r.returncode == 0:
+            return True
+        log(f"ryzenadj failed rc={r.returncode}: {r.stderr.strip()[:200]}")
+    except Exception as e:
+        log(f"ryzenadj exception: {e}")
+    return False
+
+
+def save_state(tdpf, ppd, ac):
+    try:
+        with open(STATE, "w") as f:
+            f.write(f"tdpf=0x{tdpf:02X} ppd={ppd} ac={ac}\n")
+    except Exception:
+        pass
+
+
+def apply(level_key, source="manual"):
+    """Apply a power level by TDPF key. Writes EC, PPT and PPD."""
+    if level_key not in LEVELS:
+        log(f"apply: invalid level {level_key}")
+        return False
+    mw, ppd_mode = LEVELS[level_key]
+    ec_ok = ec_write_tdpf(level_key)
+    ppt_ok = set_ppt(mw)
+    ppd_ok = set_ppd(ppd_mode)
+    ac = read_ac()
+    save_state(level_key, ppd_mode, ac)
+    log(f"apply[{source}]: level=0x{level_key:02X} {mw//1000}W ppd={ppd_mode} "
+        f"ec={ec_ok} ppt={ppt_ok} ppd_ok={ppd_ok}")
+    return ppt_ok
+
+
+def read_ac():
+    try:
+        with open("/sys/class/power_supply/ACAD/online") as f:
+            return f.read().strip()
+    except Exception:
+        return "?"
+
+
+def detect_level():
+    """Determine current level from EC TDPF, fallback to PPD."""
+    tdpf = ec_read_tdpf()
+    if tdpf in LEVELS:
+        return tdpf
+    ppd = read_ppd()
+    if ppd in LEVEL_BY_PPD:
+        return LEVEL_BY_PPD[ppd][0]
+    return 0x23
+
+
+def cmd_apply(args):
+    """Manual apply: level name/number or auto-detect."""
+    if not args:
+        key = detect_level()
+    else:
+        a = args[0].lower()
+        named = {"35": 0x23, "45": 0x2D, "55": 0x37,
+                 "saver": 0x23, "power-saver": 0x23,
+                 "balanced": 0x2D, "performance": 0x37,
+                 "0x23": 0x23, "0x2d": 0x2D, "0x37": 0x37}
+        key = named.get(a, None)
+        if key is None:
+            try:
+                key = int(a, 0)
+            except ValueError:
+                print("Usage: wooking-power apply [35|45|55|saver|balanced|performance]")
+                return 1
+    ok = apply(key, "manual")
+    return 0 if ok else 1
+
+
+def cmd_sync(args=None):
+    """Align EC and PPT with the currently active UPower profile."""
+    ppd = read_ppd()
+    if ppd in LEVEL_BY_PPD:
+        key = LEVEL_BY_PPD[ppd][0]
+    else:
+        key = 0x2D  # balanced 45W fallback
+    ok = apply(key, "sync")
+    return 0 if ok else 1
+
+
+def cmd_restore(args=None):
+    """Restore the level persisted in EC TDPF (survives power-off).
+
+    PPD resets to balanced on boot, so sync() cannot recover the last
+    user-chosen level; EC TDPF retains it, so read it back and apply.
+    """
+    tdpf = ec_read_tdpf()
+    if tdpf in LEVELS:
+        key = tdpf
+    else:
+        log(f"restore: EC TDPF invalid (0x{tdpf:02X}), fallback sync")
+        return cmd_sync()
+    ok = apply(key, "restore")
+    return 0 if ok else 1
+
+
+def cmd_status(args=None):
+    tdpf = ec_read_tdpf()
+    ppd = read_ppd()
+    ac = read_ac()
+    print(f"EC TDPF: 0x{tdpf:02X}" if tdpf is not None else "EC TDPF: N/A")
+    if tdpf in LEVELS:
+        print(f"  档位: {LEVELS[tdpf][0]//1000}W / {LEVELS[tdpf][1]}")
+    print(f"PPD: {ppd}")
+    print(f"AC online: {ac}")
+    try:
+        with open(STATE) as f:
+            print(f"Last state: {f.read().strip()}")
+    except Exception:
+        pass
+    return 0
+
+
+def main():
+    if os.geteuid() != 0:
+        print("Run as root", file=sys.stderr)
+        return 1
+    # Ensure ec_sys with write support is loaded
+    if not Path(EC_IO).exists():
+        subprocess.run(["/usr/bin/modprobe", "ec_sys", "write_support=1"],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if len(sys.argv) < 2:
+        print("Usage: wooking-power {apply|status|sync|restore}")
+        return 1
+    cmd = sys.argv[1]
+    args = sys.argv[2:]
+    handlers = {"apply": cmd_apply, "status": cmd_status,
+                "sync": cmd_sync, "restore": cmd_restore}
+    if cmd not in handlers:
+        print(f"Unknown command: {cmd}")
+        return 1
+    return handlers[cmd](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
