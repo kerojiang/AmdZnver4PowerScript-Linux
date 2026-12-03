@@ -1,3 +1,3 @@
 [hooks]
 started = 'sudo -n /usr/local/bin/wooking-power restore'
-power_profile_changed = 'p="$NOCTALIA_POWER_PROFILE"; case "$p" in power-saver) w=35;; balanced) w=45;; performance) w=55;; *) w="?" ;; esac; sudo -n /usr/local/bin/wooking-power apply "$p"; noctalia msg notification-show "WOOKING 电源" "CPU 功耗: ${w}W ($p)"'
+power_profile_changed = 'p="$NOCTALIA_POWER_PROFILE"; case "$p" in power-saver) w=35; n=省电;; balanced) w=45; n=平衡;; performance) w=55; n=性能;; *) w="?"; n="$p" ;; esac; sudo -n /usr/local/bin/wooking-power apply "$p"; noctalia msg notification-show "WOOKING 电源" "$n模式 · CPU 功耗: ${w}W"'
