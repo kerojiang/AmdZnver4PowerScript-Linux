@@ -58,6 +58,7 @@ rapl_w() {
 
 set_limits() {
     local mw=$1
+    CUR_MW=$mw
     "$RYZENADJ" --stapm-limit=$mw --fast-limit=$mw \
         --slow-limit=$mw --apu-slow-limit=$mw --tctl-temp=95 >/dev/null 2>&1
 }
