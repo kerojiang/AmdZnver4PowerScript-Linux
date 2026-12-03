@@ -64,8 +64,10 @@ sudo -n wooking-power apply <profile>
         ↓
 同时写 EC TDPF(0x0A) + ryzenadj 四个 PPT 限值 + powerprofilesctl set
         ↓
-notify-send 弹通知
+弹通知（GNOME/KDE 用 notify-send；Noctalia 用 `noctalia msg notification-show`）
 ```
+
+**Noctalia 方案的链路略有不同**：Noctalia 桌面 shell 在电源模式变化时直接执行 hook（`power_profile_changed`），不经过 D-Bus 监听器，也没有防抖——因为 `set_ppd()` 的幂等判断已经阻断了回环。通知同样在 hook 层发出：hook 运行在用户会话（有 D-Bus），而 `wooking-power` 以 root 运行（`sudo` 会清空 `DBUS_SESSION_BUS_ADDRESS`），所以通知逻辑必须放在 hook 里，不能放进 `wooking-power` 本体。
 
 **为什么要防抖**：`wooking-power apply` 内部会调用 `powerprofilesctl set`，这本身又会发出新的 `power_profile_changed` 信号。若不防抖会形成回环。代码里有两道防护：信号层 600ms 防抖，以及 `set_ppd()` 中「档位未变化则跳过写入」的判断。
 
