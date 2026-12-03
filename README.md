@@ -135,7 +135,7 @@ notify-send 弹通知
 先跑兼容性预检，确认环境没问题：
 
 ```bash
-sudo bash gnome/ryzenadj-check
+sudo python3 gnome/ryzenadj-check
 ```
 
 输出会逐项给出 `PASS` / `WARN` / `FAIL`，最后给出结论。若「SMU 写入后端」为 `FAIL`，安装后也无法生效，请先解决。

@@ -171,7 +171,7 @@ sudo bash full-power-test.sh 600
 
 ```bash
 # 1. 环境预检
-sudo bash gnome/ryzenadj-check
+sudo python3 gnome/ryzenadj-check
 
 # 2. 只读状态正常
 sudo wooking-power status

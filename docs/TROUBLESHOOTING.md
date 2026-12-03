@@ -21,7 +21,7 @@ KDE 安装器会从 `gnome/` 目录取用两个通用工具（`ryzenadj-check`�
 看预检输出的具体项：
 
 ```bash
-sudo bash gnome/ryzenadj-check
+sudo python3 gnome/ryzenadj-check
 ```
 
 逐项对照：
