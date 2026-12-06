@@ -2,8 +2,10 @@
 """WOOKING X16 power manager - no AUR packages required.
 Uses extracted ryzenadj binary (direct /dev/mem SMU access, no DKMS module).
 
-Levels: 35W/power-saver, 45W/balanced, 55W/performance
-EC TDPF: 0x23=35W, 0x2D=45W, 0x37=55W
+Levels: 35W/power-saver, 45W/balanced, 54W/performance
+EC TDPF: 0x23=35W, 0x2D=45W, 0x37=54W
+（注：0x37 是 EC 固件的档位编码，其 EC 内部 TDP 设定仍为 55W；
+ ryzenadj 写入的 PPT 54W 是更严格的上限，实际生效 min(EC, PPT) = 54W）
 
 No polling daemon. Power changes are driven by Noctalia hooks:
   - power_profile_changed -> apply <profile>
@@ -25,7 +27,7 @@ STATE = "/run/wooking-power.state"
 LEVELS = {
     0x23: (35000, "power-saver"),
     0x2D: (45000, "balanced"),
-    0x37: (55000, "performance"),
+    0x37: (54000, "performance"),
 }
 LEVEL_BY_PPD = {v[1]: (k, v[0]) for k, v in LEVELS.items()}
 
@@ -141,7 +143,7 @@ def cmd_apply(args):
         key = detect_level()
     else:
         a = args[0].lower()
-        named = {"35": 0x23, "45": 0x2D, "55": 0x37,
+        named = {"35": 0x23, "45": 0x2D, "54": 0x37, "55": 0x37,
                  "saver": 0x23, "power-saver": 0x23,
                  "balanced": 0x2D, "performance": 0x37,
                  "0x23": 0x23, "0x2d": 0x2D, "0x37": 0x37}
@@ -150,7 +152,7 @@ def cmd_apply(args):
             try:
                 key = int(a, 0)
             except ValueError:
-                print("Usage: wooking-power apply [35|45|55|saver|balanced|performance]")
+                print("Usage: wooking-power apply [35|45|54|saver|balanced|performance]")
                 return 1
     ok = apply(key, "manual")
     return 0 if ok else 1
