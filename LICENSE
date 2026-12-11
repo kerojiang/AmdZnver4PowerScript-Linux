@@ -2,7 +2,7 @@
 
 ## 本项目脚本
 
-本仓库中由项目作者编写的脚本与配置（`wooking-power`、`install.sh`、`gnome/`、`kde/`、`max-power-probe.sh`、`test-65w-stability.sh`、`full-power-test.sh`、各 `.conf` 与 `.sudoers` 文件、`docs/` 文档）采用 MIT 许可证：
+本仓库中由项目作者编写的脚本与配置（`wooking-power`、`install.sh`、`gnome/`、`kde/`、各 `.conf` 与 `.sudoers` 文件、`docs/` 文档）采用 MIT 许可证：
 
 ```
 MIT License

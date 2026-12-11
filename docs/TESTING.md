@@ -79,7 +79,7 @@ sudo wooking-verify run --load-seconds 20 --settle-seconds 6 --threshold 1.5
 sudo wooking-verify sample-kv
 ```
 
-输出 `KEY=VALUE` 格式，供脚本消费。压测脚本里的 `RAPL_PACKAGE_W` 就是这个来源：
+输出 `KEY=VALUE` 格式，供脚本消费：
 
 ```bash
 sudo -n wooking-verify sample-kv | sed -n 's/^RAPL_PACKAGE_W=//p'
@@ -87,79 +87,9 @@ sudo -n wooking-verify sample-kv | sed -n 's/^RAPL_PACKAGE_W=//p'
 
 RAPL 采样窗口 2 秒（`rapl_power(2.0)`），不是瞬时值。
 
-## 压测脚本对比
-
-三个脚本都会在 `trap cleanup EXIT INT TERM` 里恢复 54W 档，Ctrl-C 也能正确清理。
-
-### max-power-probe.sh — 探测上限
-
-```bash
-sudo bash max-power-probe.sh
-```
-
-阶梯 65W → 80W → 100W，每档 CPU 满载 90 秒。**逐档判定，遇到不稳定立即 break**（不再往上试）。
-
-每档的失败条件：
-
-```
-Tctl >= 95°C                    → 温度墙，标记不稳定
-实际功率 < 目标 × 0.7           → 供电受限，标记不稳定
-```
-
-第二个条件很重要：当适配器功率不足时，SMU 的限值虽然写着 80W，实际只能跑到 55W，此时温度不涨但功耗上不去。只判温度会误判为「稳定」。
-
-输出结论形如：
-
-```
-插电状态下 CPU 可稳定运行的最大功耗档: 80W（更高档位未通过稳定性判定）
-```
-
-若 100W 也通过了，说明上限还没探到，需要改 `STEPS_MW` 继续往上。
-
-### test-65w-stability.sh — 单档验证
-
-```bash
-sudo bash test-65w-stability.sh 600
-```
-
-**只验证不写入**。前提是先用 `ryzenadj` 手动把四个限值设到 65000：
-
-```bash
-sudo /usr/local/lib/wooking/ryzenadj \
-    --stapm-limit=65000 --fast-limit=65000 \
-    --slow-limit=65000 --apu-slow-limit=65000 --tctl-temp=95
-```
-
-负载是 CPU 全核 + `vkcube` ×3（需要图形会话和 `vkcube`）。跑满时长且温度未撞墙 → 判稳定；中途撞 95°C → 判不稳定。
-
-还会统计电池净变化（`charge_now` 差值），判定适配器是否够用。
-
-### full-power-test.sh — 整机功率
-
-```bash
-sudo bash full-power-test.sh 600
-```
-
-目的是回答「这台机器插电能跑到 100W 吗」。测量 CPU 包功率（RAPL）+ GPU 功率（`amdgpu` hwmon `power1_average`），求 SoC 合计峰值。
-
-判定基准写在脚本输出里，因为这是个**估算**而非直接测量：
-
-```
-整机功率判定基准: ACAD 电源接口无电压/电流寄存器可读，无法直接测整机输入功率；
-  SoC 合计(CPU包+GPU) + 平台开销(内存/主板/屏幕约 10-15W) ≈ 整机输入功率。
-```
-
-结论阈值：SoC >= 100W 判达标；85-100W 判「加上平台开销后接近或达到」；< 85W 判未达标。
-
 ## 关于「功率计数器回显限值」
 
-`test-65w-stability.sh` 的输出里有一句提示：
-
-```
-提醒: 功率计数器在本机存在回显限值的嫌疑, 最终以墙插功率表为准
-```
-
-这不是免责声明，是实测发现的问题：某些情况下 SMU 的 `PPT VALUE` 字段会紧跟 `PPT LIMIT` 变化，但实际 CPU 功耗并未同步变化（可能是 PM table 未刷新，或固件在回显设定值）。
+实测发现的问题：某些情况下 SMU 的 `PPT VALUE` 字段会紧跟 `PPT LIMIT` 变化，但实际 CPU 功耗并未同步变化（可能是 PM table 未刷新，或固件在回显设定值）。
 
 这就是为什么所有实测判定都基于 **RAPL**：`/sys/class/powercap/intel-rapl:0/energy_uj` 是 CPU 内部的独立能量累加器，由硬件维护，不经过 SMU 的报告路径。它测的是真实消耗的能量，无法被固件伪造。
 

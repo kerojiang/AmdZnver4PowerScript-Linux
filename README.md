@@ -16,7 +16,7 @@
 - [目录结构](#目录结构)
 - [安装](#安装)
 - [使用方法](#使用方法)
-- [验证与压测](#验证与压测)
+- [验证与实测](#验证与实测)
 - [常见问题](#常见问题)
 - [安全须知](#安全须知)
 - [许可证与致谢](#许可证与致谢)
@@ -117,9 +117,6 @@ sudo -n wooking-power apply <profile>
 │   ├── wooking-power-listener.sh  # 监听器（纯 bash + gdbus，无 Python 依赖）
 │   ├── wooking-power-hook.sh      # Plasma 会话启动 hook
 │   └── wooking-power-kde.sudoers  # 验证工具免密规则
-├── max-power-probe.sh             # 插电最大稳定功耗探测（65/80/100W 阶梯）
-├── test-65w-stability.sh          # 65W 限值 + GPU 满载稳定性验证
-└── full-power-test.sh             # 全功率压测（CPU 全核 + iGPU）
 ```
 
 `gnome/verify-power` 和 `gnome/ryzenadj-check` 是**与桌面环境无关的通用工具**，KDE 安装器直接从 `gnome/` 目录取用，不要删除该目录。
@@ -134,7 +131,6 @@ sudo -n wooking-power apply <profile>
 - root 权限
 - 已安装 `power-profiles-daemon`（提供 `powerprofilesctl`）
 - 内核启用 `CONFIG_DEVMEM=y`，且未开启 `CONFIG_STRICT_DEVMEM` 的限制（或加了 `iomem=relaxed` 启动参数）
-- 可选：`vkcube`（压测脚本的 GPU 负载）
 
 先跑兼容性预检，确认环境没问题：
 
@@ -244,7 +240,7 @@ sudo wooking-power restore                   # 恢复 EC 里保留的上次档�
 
 ---
 
-## 验证与压测
+## 验证与实测
 
 ### 区分「写入成功」和「真的生效」
 
@@ -265,33 +261,11 @@ sudo wooking-verify sample-kv
 
 为什么不信 SMU PM table：本机 `ryzenadj --info` 可能因 `/dev/mem` 受限而无法映射 PM table，此时读到的 `PPT VALUE` 不可用。`verify-power` 会明确区分这两种情况，并在 RAPL 不可用时输出「未找到对应依据，无法确认」。
 
-### 压测脚本
+实测经验（详见 [docs/TESTING.md](docs/TESTING.md)）：
 
-三个脚本的作用不同，都会在退出时（含 Ctrl-C）自动恢复 54W performance 档：
-
-| 脚本 | 用途 | 负载 | 时长 |
-| :-- | :-- | :-- | :-- |
-| `max-power-probe.sh` | 探测插电时能稳定跑到多少瓦 | CPU 全核忙循环 | 每档 90s，阶梯 65/80/100W |
-| `test-65w-stability.sh` | 验证 65W 限值下是否稳定 | CPU 全核 + vkcube ×3 | 默认 600s |
-| `full-power-test.sh` | 整机功率压测，判断充电口是否够用 | CPU 全核 + vkcube ×3 | 默认 600s |
-
-```bash
-sudo bash max-power-probe.sh
-sudo bash test-65w-stability.sh 600
-sudo bash full-power-test.sh 600
-```
-
-**判定逻辑**（不是「跑完就算过」，而是有明确失败条件）：
-
-- `Tctl >= 95°C` → 判为不稳定，立即停止该档
-- 实际功率低于目标值 70% → 判为供电受限，停止该档
-- 电池出现 `Discharging` → 适配器功率不足，整机在向电池借电
-
-`test-65w-stability.sh` 只验证不写入，前提是先用 `ryzenadj` 手动把四个限值设到 65000。`full-power-test.sh` 和 `max-power-probe.sh` 会自己写限值。
-
-测量说明：`ACAD` 电源接口没有电压/电流寄存器可读，所以**无法直接测整机输入功率**。脚本用 `SoC 合计（CPU 包 + GPU） + 平台开销（内存/主板/屏幕约 10-15W）` 作为估算基准。`test-65w-stability.sh` 的输出里会提示「功率计数器存在回显限值的嫌疑，最终以墙插功率表为准」——这是实测中发现的真实问题，不要只看脚本数字下结论。
-
-更详细的测试方法见 [docs/TESTING.md](docs/TESTING.md)。
+- SMU 的 `PPT VALUE` 在某些固件上会「回显限值」，不可全信；实测判定一律以 RAPL 硬件计数为准，最终以墙插功率表为准
+- `ACAD` 电源接口没有电压/电流寄存器可读，无法直接测整机输入功率；如需估算，用 `SoC 合计（CPU 包 + GPU） + 平台开销（内存/主板/屏幕约 10-15W）`
+- 判断适配器是否够用，可观察电池状态：出现 `Discharging` 即整机在向电池借电
 
 ---
 
@@ -327,7 +301,7 @@ Noctalia 版现在按供电状态设置：插电开机是 54W，电池开机是 
 本项目直接读写 EC 和 SMU 寄存器，属于**高风险操作**：
 
 - **写 EC 是绕过内核驱动的裸寄存器操作。** 写错偏移可能改变风扇曲线、电池充电策略，极端情况下导致机器异常关机。写之前务必确认偏移。
-- **解除功耗限制会让硬件超出原厂散热设计。** 54W 及以上档位仅适用于散热足够的场景；压测脚本里的 95°C 是保护阈值，长期在 90°C+ 运行会加速元件老化。
+- **解除功耗限制会让硬件超出原厂散热设计。** 54W 及以上档位仅适用于散热足够的场景；温度墙 95°C 是保护阈值，长期在 90°C+ 运行会加速元件老化。
 - **`iomem=relaxed` 会放宽内核对 `/dev/mem` 的访问限制**，这是一个全局性的安全权衡，不只是为这一个工具服务。请自行评估。
 - **sudoers 免密规则**允许非 root 用户以 root 身份执行 `wooking-power`。规则已限定到具体子命令，但请审阅内容后再安装。
 - **风险自负。** 本项目没有在大量机型上验证过，作者不对硬件损坏、数据丢失或保修失效负责。使用前建议先备份重要数据。
@@ -336,7 +310,7 @@ Noctalia 版现在按供电状态设置：插电开机是 54W，电池开机是 
 
 ## 许可证与致谢
 
-本项目的脚本部分（`wooking-power`、各安装器、监听器、验证与压测脚本）由项目作者编写。
+本项目的脚本部分（`wooking-power`、各安装器、监听器、验证脚本）由项目作者编写。
 
 **`ryzenadj` 二进制来自第三方项目 [FlyGoat/RyzenAdj](https://github.com/FlyGoat/RyzenAdj)，采用 [LGPL-3.0](https://github.com/FlyGoat/RyzenAdj/blob/master/LICENSE) 许可。** 该二进制为预编译产物，本仓库未修改其源码。若需重新编译或获取源码，请访问上游仓库。
 
