@@ -235,7 +235,7 @@ pgrep -af wooking-power-listener
 Noctalia：
 
 ```bash
-ls -l ~/.config/noctalia/wooking-power.toml
+ls -l ~/.config/noctalia/power-profile-hooks.toml
 ```
 
 确认 hook 文件存在，且 Quickshell 已重新加载配置。
@@ -258,7 +258,7 @@ cat /var/log/wooking-power.log | tail -5
 日志里会有：
 
 ```
-apply[manual]: level=0x37 55W ppd=performance ec=True ppt=False ppd_ok=True
+apply[manual]: level=0x37 54W ppd=performance ec=True ppt=False ppd_ok=True
 ```
 
 `ppt=False` 就是 ryzenadj 失败，往上找 `ryzenadj failed rc=` 或 `ryzenadj exception:` 行。
@@ -282,7 +282,7 @@ startup restore rc=0
 ```bash
 sudo wooking-power apply performance
 sudo wooking-power restore
-sudo wooking-power status    # 应该是 55W
+sudo wooking-power status    # 应该是 54W
 ```
 
 若 `restore` 落到 `sync`（日志出现 `restore: EC TDPF invalid`），说明 EC 里不是合法档位值，检查 `0x0A` 偏移是否正确。
@@ -322,9 +322,9 @@ sudo wooking-verify run
 
 第三层失败时，可能是：
 
-- **负载不足**。CPU 没跑满，35W 和 55W 实测都在 20W。加大负载时间：`sudo wooking-verify run --load-seconds 30`
+- **负载不足**。CPU 没跑满，35W 和 54W 实测都在 20W。加大负载时间：`sudo wooking-verify run --load-seconds 30`
 - **EC 压回**。EC 在写完之后又把 SMU 刷回 TDPF 的默认值。确认 `apply` 里 EC 写入成功（日志 `ec=True`）
-- **适配器不足**。目标 55W 但只能供 45W，实测差值被电源限制抹平。压测脚本会检测电池是否在放电
+- **适配器不足**。目标 54W 但只能供 45W，实测差值被电源限制抹平。压测脚本会检测电池是否在放电
 
 ---
 
@@ -332,7 +332,7 @@ sudo wooking-verify run
 
 ### 压测脚本卡住或跑不完
 
-三个脚本都有 `trap cleanup EXIT INT TERM`，Ctrl-C 会清理负载并恢复 55W 档。若进程被 `kill -9`（不触发 trap），残留的忙循环进程需要手动清：
+三个脚本都有 `trap cleanup EXIT INT TERM`，Ctrl-C 会清理负载并恢复 54W 档。若进程被 `kill -9`（不触发 trap），残留的忙循环进程需要手动清：
 
 ```bash
 pkill -f "while :; do :; done"
@@ -398,7 +398,7 @@ sudo rm -f /var/log/wooking-power.log
 # 移除桌面集成
 rm -f ~/.config/autostart/wooking-power-listener.desktop        # GNOME
 rm -f ~/.config/plasma-workspace/env/wooking-power.sh            # KDE
-rm -f ~/.config/noctalia/wooking-power.toml                      # Noctalia
+rm -f ~/.config/noctalia/power-profile-hooks.toml                 # Noctalia
 rm -rf ~/.local/share/wooking-power
 
 # 恢复默认功耗（可选：重启让固件重新初始化 SMU）

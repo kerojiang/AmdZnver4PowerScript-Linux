@@ -52,8 +52,14 @@ if [ -z "$USER_HOME" ]; then
 fi
 HOOK_DIR="$USER_HOME/.config/noctalia"
 mkdir -p "$HOOK_DIR"
+# 备份已有的 power-profile-hooks.toml，避免覆盖用户个人配置
+if [ -f "$HOOK_DIR/power-profile-hooks.toml" ]; then
+    cp -a "$HOOK_DIR/power-profile-hooks.toml" \
+        "$HOOK_DIR/power-profile-hooks.toml.bak.$(date +%Y%m%d-%H%M%S)"
+    echo "  Backed up existing power-profile-hooks.toml"
+fi
 install -m 644 -o "$USER_NAME" -g "$USER_GROUP" \
-    "$SRC/noctalia-wooking-power.toml" "$HOOK_DIR/wooking-power.toml"
+    "$SRC/power-profile-hooks.toml" "$HOOK_DIR/power-profile-hooks.toml"
 
 echo "[6/7] Removing old systemd services..."
 systemctl disable --now wooking-power.service 2>/dev/null || true
@@ -71,13 +77,13 @@ echo "Status:"
 /usr/local/bin/wooking-power status
 echo
 echo "No daemon is installed. Power changes come from:"
-echo "  Noctalia hooks in $HOOK_DIR/wooking-power.toml:"
+echo "  Noctalia hooks in $HOOK_DIR/power-profile-hooks.toml:"
+echo "    started               -> 插电 apply performance / 电池 apply balanced"
 echo "    power_profile_changed -> sudo -n wooking-power apply <profile>"
-echo "    started               -> sudo -n wooking-power sync"
 echo
 echo "Usage:"
 echo "  sudo wooking-power apply power-saver   # 35W"
 echo "  sudo wooking-power apply balanced      # 45W"
-echo "  sudo wooking-power apply performance   # 55W"
+echo "  sudo wooking-power apply performance   # 54W"
 echo "  sudo wooking-power sync                # align EC/PPT with active PPD"
 echo "  sudo wooking-power status              # show current state"

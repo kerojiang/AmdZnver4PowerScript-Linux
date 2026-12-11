@@ -1,0 +1,10 @@
+[hooks]
+# 开机：插电 -> 54W performance；电池 -> 45W balanced
+started = 'if [ "$(cat /sys/class/power_supply/ACAD/online 2>/dev/null)" = "1" ]; then sudo -n /usr/local/bin/wooking-power apply performance; else sudo -n /usr/local/bin/wooking-power apply balanced; fi'
+
+# 手动切换电源模式：同步 EC/SMU/PPD 并提示
+power_profile_changed = 'p="$NOCTALIA_POWER_PROFILE"; case "$p" in power-saver) w=35; n=省电;; balanced) w=45; n=平衡;; performance) w=54; n=性能;; *) w="?"; n="$p" ;; esac; sudo -n /usr/local/bin/wooking-power apply "$p"; noctalia msg notification-show "WOOKING 电源" "$n模式 · CPU 功耗: ${w}W"'
+
+# 运行中插拔电源
+battery_charging = "noctalia msg power-set performance"
+battery_discharging = "noctalia msg power-set balanced"

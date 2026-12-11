@@ -36,7 +36,7 @@ apply() {
     case "$profile" in
         power-saver) name="省电模式"; watts=35 ;;
         balanced)    name="平衡模式"; watts=45 ;;
-        performance) name="性能模式"; watts=55 ;;
+        performance) name="性能模式"; watts=54 ;;
         *) log "忽略未知 profile: $profile" ;;
     esac
     [ -n "$name" ] || return 0

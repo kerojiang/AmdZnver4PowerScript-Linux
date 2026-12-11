@@ -20,7 +20,7 @@ AMD 移动平台的功耗上限由**两个独立的层**共同决定：
 └─────────────────────────────────────────────┘
 ```
 
-只写 SMU 的结果：EC 会在某些事件（恢复供电、风扇状态变化、S3 唤醒）后把 SMU 限值刷回 TDPF 对应的默认值，表现为「设了 55W，过一会又回到 45W」。
+只写 SMU 的结果：EC 会在某些事件（恢复供电、风扇状态变化、S3 唤醒）后把 SMU 限值刷回 TDPF 对应的默认值，表现为「设了 54W，过一会又回到 45W」。
 
 只写 EC 的结果：EC 只改固件层的上限，SMU 里当前生效的 PPT 寄存器还是旧值，在下次 SMU 重置之前不会变。
 
@@ -66,12 +66,12 @@ Noctalia 版最简单，因为 Quickshell 自带 hook 机制，只需要一份 T
 回环的来源：
 
 ```
-apply 55
+apply 54
   → ec_write_tdpf(0x37)         # 触发 EC 事件（一般不产生 D-Bus 信号）
-  → set_ppt(55000)              # 改 SMU
+  → set_ppt(54000)              # 改 SMU
   → set_ppd("performance")      # ← 这一步会发出 power_profile_changed
       → 监听器收到信号
-      → apply 55  ← 回环
+      → apply 54  ← 回环
 ```
 
 两道防护：
@@ -119,13 +119,13 @@ def set_ppd(mode):
 # 需要 root，且 ec_sys 已加载（只读不需要 write_support）
 sudo dd if=/sys/kernel/debug/ec/ec0/io bs=1 count=256 2>/dev/null | xxd > /tmp/ec_45w.hex
 # 切到另一个档位（BIOS 里改，或用厂商工具）
-sudo dd if=/sys/kernel/debug/ec/ec0/io bs=1 count=256 2>/dev/null | xxd > /tmp/ec_55w.hex
-diff /tmp/ec_45w.hex /tmp/ec_55w.hex
+sudo dd if=/sys/kernel/debug/ec/ec0/io bs=1 count=256 2>/dev/null | xxd > /tmp/ec_54w.hex
+diff /tmp/ec_45w.hex /tmp/ec_54w.hex
 ```
 
 变化的那几个字节里，值落在「3 个互不相同的枚举」上的最可能是 TDPF。
 
-3. **交叉验证**。确认找到的字节值与你 BIOS/厂商软件里看到的 TDP 值能对应上（比如 35W 对应某个值，55W 对应另一个）。
+3. **交叉验证**。确认找到的字节值与你 BIOS/厂商软件里看到的 TDP 值能对应上（比如 35W 对应某个值，54W 对应另一个）。
 
 4. **改代码**。修改 `wooking-power` 顶部的 `LEVELS` 字典和两个函数里的 `0x0A`：
 
@@ -133,7 +133,7 @@ diff /tmp/ec_45w.hex /tmp/ec_55w.hex
 LEVELS = {
     0x23: (35000, "power-saver"),    # ← 换成你机器的编码
     0x2D: (45000, "balanced"),
-    0x37: (55000, "performance"),
+    0x37: (54000, "performance"),
 }
 
 def ec_read_tdpf():
@@ -154,7 +154,7 @@ cmd = [RYZENADJ,
        "--tctl-temp=95"]
 ```
 
-这是一个**保护性设计**：如果不显式设置，SMU 可能沿用固件里的更高阈值，55W 档在高负载下会跑到更高的温度。95°C 是 Tjmax 附近但留有余量的值。压测脚本的停止条件也是 95°C，与之一致。
+这是一个**保护性设计**：如果不显式设置，SMU 可能沿用固件里的更高阈值，54W 档在高负载下会跑到更高的温度。95°C 是 Tjmax 附近但留有余量的值。压测脚本的停止条件也是 95°C，与之一致。
 
 ## 四个 PPT 限值的含义
 

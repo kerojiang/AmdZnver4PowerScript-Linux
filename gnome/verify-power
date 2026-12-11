@@ -164,7 +164,7 @@ def cmd_run(args):
 
     results = {}
     try:
-        for watts in (35, 55):
+        for watts in (35, 54):
             apply_watts(watts)
             time.sleep(args.settle_seconds)
             handle = start_load()
@@ -194,20 +194,20 @@ def cmd_run(args):
             except Exception as exc:
                 print(f"恢复电源模式失败: {exc}", file=sys.stderr)
 
-    low, high = results[35]["rapl"], results[55]["rapl"]
+    low, high = results[35]["rapl"], results[54]["rapl"]
     if low is None or high is None:
         print("未找到对应依据，无法确认实测功耗变化（RAPL 不可用）")
         return 1
     delta = high - low
     print()
     print("=== 结论 ===")
-    print(f"35W 档 RAPL 实测={low:.3f} W，55W 档 RAPL 实测={high:.3f} W，"
+    print(f"35W 档 RAPL 实测={low:.3f} W，54W 档 RAPL 实测={high:.3f} W，"
           f"差值={delta:+.3f} W（阈值 {args.threshold} W）")
     if delta >= args.threshold:
         print("实测确认：功耗确实随档位变化（依据 RAPL energy_uj 硬件计数）")
         return 0
     if delta <= -args.threshold:
-        print("实测确认方向异常：55W 档实测低于 35W 档")
+        print("实测确认方向异常：54W 档实测低于 35W 档")
         return 1
     print("未找到对应依据，无法确认实测功耗变化；负载不足时 RAPL 不会拉开差距")
     return 1
@@ -218,7 +218,7 @@ def main():
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("sample", help="并列打印写入限值与实测功率")
     sub.add_parser("sample-kv", help="机器可读输出，供 GNOME 扩展记录")
-    run = sub.add_parser("run", help="加负载对比 35W/55W 的实测功耗")
+    run = sub.add_parser("run", help="加负载对比 35W/54W 的实测功耗")
     run.add_argument("--load-seconds", type=int, default=8)
     run.add_argument("--settle-seconds", type=int, default=4)
     run.add_argument("--threshold", type=float, default=2.0)

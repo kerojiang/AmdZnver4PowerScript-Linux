@@ -22,7 +22,7 @@ PROPS_IFACE = "org.freedesktop.DBus.Properties"
 PROFILES = {
     "power-saver": ("省电模式", 35),
     "balanced": ("平衡模式", 45),
-    "performance": ("性能模式", 55),
+    "performance": ("性能模式", 54),
 }
 SUDO = "/usr/bin/sudo"
 WOO = "/usr/local/bin/wooking-power"

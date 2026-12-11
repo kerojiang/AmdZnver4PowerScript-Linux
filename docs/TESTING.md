@@ -8,7 +8,7 @@
 | 写入成功 | 限值进入了 SMU 寄存器 | `ryzenadj --info` 的 `PPT LIMIT` 字段 |
 | **实际生效** | CPU 真的按新功耗跑 | RAPL `energy_uj` 硬件计数 |
 
-只有第三层才是用户想要的结果。前两层失败容易发现，第三层失败很隐蔽——限值写着 55W，实际跑 45W，日志全绿。
+只有第三层才是用户想要的结果。前两层失败容易发现，第三层失败很隐蔽——限值写着 54W，实际跑 45W，日志全绿。
 
 ## 验证工具：wooking-verify
 
@@ -24,10 +24,10 @@ sudo wooking-verify sample
 
 ```
 === 写入限值 vs 实测功率 ===
-STAPM LIMIT      =    55.00 W   <- 写入限值
-STAPM VALUE      =    54.20 W   <- SMU 实测
-PPT LIMIT FAST   =    55.00 W   <- 写入限值
-PPT VALUE FAST   =    53.80 W   <- SMU 实测
+STAPM LIMIT      =    54.00 W   <- 写入限值
+STAPM VALUE      =    53.20 W   <- SMU 实测
+PPT LIMIT FAST   =    54.00 W   <- 写入限值
+PPT VALUE FAST   =    52.80 W   <- SMU 实测
 ...
 RAPL(package-0) 实测功率 = 52.340 W   <- 独立硬件计数
 ```
@@ -49,12 +49,12 @@ RAPL(package-0) 实测功率 = ...
 sudo wooking-verify run
 ```
 
-流程：设 35W → 等 4s 稳定 → 加载 CPU 8s 同时采 RAPL → 设 55W → 重复 → 对比差值 → 恢复原档位。
+流程：设 35W → 等 4s 稳定 → 加载 CPU 8s 同时采 RAPL → 设 54W → 重复 → 对比差值 → 恢复原档位。
 
 判定逻辑（`cmd_run` 函数末尾）：
 
 ```python
-delta = high - low            # 55W 档实测 - 35W 档实测
+delta = high - low            # 54W 档实测 - 35W 档实测
 if delta >= threshold:        # 默认 2.0W
     return 0                  # 确认生效
 if delta <= -threshold:
@@ -89,7 +89,7 @@ RAPL 采样窗口 2 秒（`rapl_power(2.0)`），不是瞬时值。
 
 ## 压测脚本对比
 
-三个脚本都会在 `trap cleanup EXIT INT TERM` 里恢复 55W 档，Ctrl-C 也能正确清理。
+三个脚本都会在 `trap cleanup EXIT INT TERM` 里恢复 54W 档，Ctrl-C 也能正确清理。
 
 ### max-power-probe.sh — 探测上限
 
@@ -163,7 +163,7 @@ sudo bash full-power-test.sh 600
 
 这就是为什么所有实测判定都基于 **RAPL**：`/sys/class/powercap/intel-rapl:0/energy_uj` 是 CPU 内部的独立能量累加器，由硬件维护，不经过 SMU 的报告路径。它测的是真实消耗的能量，无法被固件伪造。
 
-**最可靠的验证仍然是墙插功率表**，尤其是判断「整机是否达到 100W」这类涉及适配器的问题。软件计数器能给出一致的相对结论（55W 比 35W 高），但绝对值的可信度不如外接仪表。
+**最可靠的验证仍然是墙插功率表**，尤其是判断「整机是否达到 100W」这类涉及适配器的问题。软件计数器能给出一致的相对结论（54W 比 35W 高），但绝对值的可信度不如外接仪表。
 
 ## 测试清单
 

@@ -1,6 +1,6 @@
 # WOOKING X16 电源管理脚本（Linux / AMD Zen 4）
 
-在 Linux 上让 AMD Zen 4 笔记本（Ryzen 7 7840H / Radeon 780M）跟随系统电源模式，自动在三档 CPU 功耗之间切换：**35W 省电 / 45W 平衡 / 55W 性能**。
+在 Linux 上让 AMD Zen 4 笔记本（Ryzen 7 7840H / Radeon 780M）跟随系统电源模式，自动在三档 CPU 功耗之间切换：**35W 省电 / 45W 平衡 / 54W 性能**。
 
 核心思路是**双写同步**：同时设置 BIOS/EC 的 TDPF 字段和 SMU 的 PPT 限值，让「固件层面的功耗上限」和「内核层面的功耗上限」保持一致，而不是只改其中一个导致互相覆盖。
 
@@ -28,7 +28,7 @@
 - **无守护进程、无轮询**。没有 systemd service，没有 1 秒一次的 while 循环。功耗切换由桌面环境的电源模式事件驱动，空闲时零 CPU 占用。
 - **双写同步**。EC TDPF（`0x0A` 字节）与 SMU PPT 四个限值（STAPM / FAST / SLOW / APU）同时写入，避免「写了 SMU 但 EC 又压回去」或反过来的半生效状态。
 - **不需要 DKMS 模块**。使用预编译的 `ryzenadj` 二进制直连 `/dev/mem` 访问 SMU，不需要安装 `ryzen_smu` 内核模块（该模块在新内核上常常编译失败）。
-- **开机档位恢复**。PPD 每次开机都会重置为 `balanced`，因此无法通过 PPD 恢复用户上次的选择。本方案把上次档位留在 EC TDPF 里（断电不丢），开机时反向读回并重新写入 SMU。
+- **开机按供电状态设置**。PPD 每次开机都会重置为 `balanced`，无法通过 PPD 恢复用户选择。Noctalia 版在 `started` hook 里读取 `/sys/class/power_supply/ACAD/online`：插电设为 54W performance，电池设为 45W balanced，不依赖 EC 的持久化行为。
 - **三种桌面适配**。Noctalia（Quickshell）、GNOME、KDE Plasma 各有一套安装器和事件监听实现。
 - **自带验证工具**。区分「写入限值成功」和「实测功耗真的变了」——这两件事经常不一致，脚本提供 RAPL 硬件计数对照来判定。
 
@@ -49,7 +49,9 @@
 | :-- | :-- | :-- | :-- |
 | 35W 省电 | `0x23` | 35000 mW | `power-saver` |
 | 45W 平衡 | `0x2D` | 45000 mW | `balanced` |
-| 55W 性能 | `0x37` | 55000 mW | `performance` |
+| 54W 性能 | `0x37` | 54000 mW | `performance` |
+
+注：`0x37` 是 EC 固件的档位编码，其 EC 内部 TDP 设定仍为 55W；ryzenadj 写入的 PPT 54W 是更严格的上限，实际生效 `min(EC, PPT) = 54W`。
 
 触发链路（以 GNOME 为例）：
 
@@ -102,7 +104,7 @@ sudo -n wooking-power apply <profile>
 ├── wooking-power.sudoers          # sudoers 免密规则
 ├── ec-modules-load.conf           # 开机加载 ec_sys
 ├── wooking-ec.conf               # ec_sys 启用 write_support=1
-├── noctalia-wooking-power.toml    # Noctalia hook 配置
+├── power-profile-hooks.toml       # Noctalia hook 配置
 ├── gnome/
 │   ├── install-gnome.sh           # 安装器：GNOME 版
 │   ├── wooking-power-listener.py  # 监听器（Python + GIO，D-Bus 信号驱动）
@@ -166,16 +168,23 @@ sed -i "s/\bjie\b/$(whoami)/g" wooking-power.sudoers \
 sudo bash install.sh
 ```
 
-安装内容：`ryzenadj` → `/usr/local/lib/wooking/`，`wooking-power` → `/usr/local/bin/`，sudoers 规则，`ec_sys` 写支持配置，Noctalia hook 配置 → `~/.config/noctalia/wooking-power.toml`。
+安装内容：`ryzenadj` → `/usr/local/lib/wooking/`，`wooking-power` → `/usr/local/bin/`，sudoers 规则，`ec_sys` 写支持配置，Noctalia hook 配置 → `~/.config/noctalia/power-profile-hooks.toml`。
 
 同时会**移除旧的 systemd 服务**（`wooking-power.service`、`wooking-power-early.service`），因为本方案不再需要它们。
 
-Hook 配置内容（`noctalia-wooking-power.toml`）：
+Hook 配置内容（`power-profile-hooks.toml`）：
 
 ```toml
 [hooks]
-started = 'sudo -n /usr/local/bin/wooking-power sync'
-power_profile_changed = 'sudo -n /usr/local/bin/wooking-power apply "$NOCTALIA_POWER_PROFILE"'
+# 开机：插电 -> 54W performance；电池 -> 45W balanced
+started = 'if [ "$(cat /sys/class/power_supply/ACAD/online 2>/dev/null)" = "1" ]; then sudo -n /usr/local/bin/wooking-power apply performance; else sudo -n /usr/local/bin/wooking-power apply balanced; fi'
+
+# 手动切换电源模式：同步 EC/SMU/PPD 并提示
+power_profile_changed = 'p="$NOCTALIA_POWER_PROFILE"; case "$p" in power-saver) w=35; n=省电;; balanced) w=45; n=平衡;; performance) w=54; n=性能;; *) w="?"; n="$p" ;; esac; sudo -n /usr/local/bin/wooking-power apply "$p"; noctalia msg notification-show "WOOKING 电源" "$n模式 · CPU 功耗: ${w}W"'
+
+# 运行中插拔电源
+battery_charging = "noctalia msg power-set performance"
+battery_discharging = "noctalia msg power-set balanced"
 ```
 
 ### 方案 B：GNOME
@@ -210,15 +219,15 @@ sudo bash kde/install-kde.sh
 
 ```bash
 sudo wooking-power status                    # 查看当前档位、PPD、AC 状态
-sudo wooking-power apply performance         # 55W
+sudo wooking-power apply performance         # 54W
 sudo wooking-power apply balanced            # 45W
 sudo wooking-power apply power-saver         # 35W
-sudo wooking-power apply 55                  # 也可直接用瓦数
+sudo wooking-power apply 54                  # 也可直接用瓦数
 sudo wooking-power sync                      # 让 EC/PPT 对齐当前 PPD 档位
 sudo wooking-power restore                   # 恢复 EC 里保留的上次档位
 ```
 
-`apply` 的可用参数：`35` / `45` / `55` / `saver` / `power-saver` / `balanced` / `performance` / `0x23` / `0x2d` / `0x37`。不带参数时自动探测当前档位。
+`apply` 的可用参数：`35` / `45` / `54` / `saver` / `power-saver` / `balanced` / `performance` / `0x23` / `0x2d` / `0x37`（旧参数 `55` 仍被兼容接受，等价于 `54`）。不带参数时自动探测当前档位。
 
 状态文件在 `/run/wooking-power.state`，日志在 `/var/log/wooking-power.log`。
 
@@ -231,7 +240,7 @@ sudo wooking-power restore                   # 恢复 EC 里保留的上次档�
 | `restore` | 读 **EC** 里的档位，同步到 SMU / PPD（用于开机） |
 | `status` | 只读，不改任何东西 |
 
-`restore` 存在的理由：PPD 每次开机都重置成 `balanced`，而 EC TDPF 断电不丢。所以开机时 `sync` 只能得到 45W，`restore` 才能拿回用户上次真正选的档位。
+`restore` 用于手动恢复 EC 里的档位（PPD 每次开机重置成 `balanced`）。Noctalia 的 `started` hook 不再依赖它，而是按 AC 状态直接设置；`restore` 保留给手动使用。
 
 ---
 
@@ -245,7 +254,7 @@ sudo wooking-power restore                   # 恢复 EC 里保留的上次档�
 # 对照表：写入限值 vs SMU 实测值 vs RAPL 硬件计数
 sudo wooking-verify sample
 
-# 实测对比：加载 CPU 约 8 秒，比较 35W 与 55W 的 RAPL 功率差值
+# 实测对比：加载 CPU 约 8 秒，比较 35W 与 54W 的 RAPL 功率差值
 sudo wooking-verify run
 
 # 机器可读输出（供脚本消费）
@@ -258,7 +267,7 @@ sudo wooking-verify sample-kv
 
 ### 压测脚本
 
-三个脚本的作用不同，都会在退出时（含 Ctrl-C）自动恢复 55W performance 档：
+三个脚本的作用不同，都会在退出时（含 Ctrl-C）自动恢复 54W performance 档：
 
 | 脚本 | 用途 | 负载 | 时长 |
 | :-- | :-- | :-- | :-- |
@@ -294,8 +303,8 @@ sudo bash full-power-test.sh 600
 **Q：监听器不工作，切换电源模式没反应**
 按顺序查：① sudoers 里的用户名是否已改成你自己的；② `sudo -n wooking-power status` 能否免密执行；③ 监听器日志（GNOME：`~/.local/share/wooking-power/listener.log`）；④ `powerprofilesctl get` 是否有输出。
 
-**Q：开机后档位变成 45W 了，我上次设的是 55W**
-这是 PPD 的默认行为，不是 bug。用 `restore` 恢复（KDE/GNOME 安装器已配置为登录时自动执行）。前提是 EC TDPF 里有合法值（`0x23`/`0x2D`/`0x37` 之一）。
+**Q：开机后档位变成 45W 了，我上次设的是 54W**
+Noctalia 版现在按供电状态设置：插电开机是 54W，电池开机是 45W。如果你希望开机固定恢复上次档位，可以改用 `restore`（前提是 EC TDPF 里有合法值）。
 
 **Q：EC TDPF 显示 `N/A` 或写入失败**
 `ec_sys` 的 `write_support` 没打开。检查 `/sys/module/ec_sys/parameters/write_support` 是否为 `Y`，以及 `/sys/kernel/debug/ec/ec0/io` 是否可写（需要 root）。
@@ -318,7 +327,7 @@ sudo bash full-power-test.sh 600
 本项目直接读写 EC 和 SMU 寄存器，属于**高风险操作**：
 
 - **写 EC 是绕过内核驱动的裸寄存器操作。** 写错偏移可能改变风扇曲线、电池充电策略，极端情况下导致机器异常关机。写之前务必确认偏移。
-- **解除功耗限制会让硬件超出原厂散热设计。** 55W 及以上档位仅适用于散热足够的场景；压测脚本里的 95°C 是保护阈值，长期在 90°C+ 运行会加速元件老化。
+- **解除功耗限制会让硬件超出原厂散热设计。** 54W 及以上档位仅适用于散热足够的场景；压测脚本里的 95°C 是保护阈值，长期在 90°C+ 运行会加速元件老化。
 - **`iomem=relaxed` 会放宽内核对 `/dev/mem` 的访问限制**，这是一个全局性的安全权衡，不只是为这一个工具服务。请自行评估。
 - **sudoers 免密规则**允许非 root 用户以 root 身份执行 `wooking-power`。规则已限定到具体子命令，但请审阅内容后再安装。
 - **风险自负。** 本项目没有在大量机型上验证过，作者不对硬件损坏、数据丢失或保修失效负责。使用前建议先备份重要数据。
